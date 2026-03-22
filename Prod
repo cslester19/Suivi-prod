@@ -1,0 +1,613 @@
+import React, { useMemo, useState } from "react";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Badge } from "@/components/ui/badge";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Package, Factory, ScanLine, Trash2, PlusCircle, RotateCcw, User, CheckCircle2, Download, BarChart3 } from "lucide-react";
+
+const initialArticles = [
+  { code: "ALBUM_TARIFAIRE", name: "ALBUM TARIFAIRE A 10 VOLETS" },
+  { code: "PORT_DOC_SIMPLE", name: "PORTE-DOCUMENTS SIMPLE" },
+  { code: "PORT_BLOC_SIMPLE", name: "PORTE BLOC SIMPLE" },
+  { code: "SOUS_MAIN_DOUBLE", name: "SOUS-MAINS DOUBLE DE BUREAU G.F" },
+  { code: "PORT_DOC_A_RABAT", name: "PORTE-DOCUMENT A RABAT BOUTONNE" },
+  { code: "PRC_TRANSPARENT", name: "PROTEGE CAHIER PETIT MODELE TRANSPARENT" },
+  { code: "PRC_BLEU", name: "PROTEGE CAHIER PETIT MODELE BLEU" },
+  { code: "PRC_NOIR", name: "PROTEGE CAHIER PETIT MODELE NOIR" },
+  { code: "SAC_COUET_65X25", name: "SAC COUETTE 2 PLACES" },
+  { code: "SAC_COUET_60X20", name: "SAC COUETTE 1 PLACE" },
+  { code: "DRAP_1PLC_28X35", name: "DRAP 1 PLACE AVEC CINTRE" },
+  { code: "DRAP_2PLC_34X40", name: "DRAP 2 PLACE AVEC CINTRE" },
+  { code: "POCHET_PERMIS", name: "POCHETTE PERMIS" },
+  { code: "POCHET_CART_GRIS", name: "POCHETTE CARTE GRISE" },
+  { code: "POCHET_CARTE_NLE", name: "POCHETTE CARTE IDENTITE" },
+  { code: "BOITE_STYLO_30P", name: "BOITE STYLO 30 PCS" },
+  { code: "BOITE_STYLO_50P", name: "BOITE STYLO 50 PCS" },
+  { code: "EMBALLAGE_PVC", name: "EMBALLAGE PVC" },
+  { code: "DECOUPE", name: "TRAVAUX DE DECOUPE" },
+  { code: "ADHESIF", name: "ROULEAU ADHESIF" }
+];
+
+function nowString() {
+  return new Date().toLocaleString();
+}
+
+export default function MiniAppScanProduction() {
+  const [articles, setArticles] = useState(initialArticles);
+  const [newArticleCode, setNewArticleCode] = useState("");
+  const [newArticleName, setNewArticleName] = useState("");
+
+  const [machine, setMachine] = useState("MC01");
+  const [operator, setOperator] = useState("");
+  const [articleScan, setArticleScan] = useState("");
+  const [progressScan, setProgressScan] = useState("");
+  const [qtyPerBag, setQtyPerBag] = useState("100");
+  const [step, setStep] = useState(1);
+
+  const [currentProduction, setCurrentProduction] = useState(null);
+    const [stock, setStock] = useState({});
+  const [history, setHistory] = useState([]);
+  const [message, setMessage] = useState("Prêt.");
+
+  const articleMap = useMemo(() => {
+    const map = {};
+    for (const a of articles) map[a.code.trim().toUpperCase()] = a;
+    return map;
+  }, [articles]);
+
+  const currentCycleEntries = useMemo(() => {
+    if (!currentProduction) return [];
+    return history.filter(
+      (row) =>
+        row.articleCode === currentProduction.articleCode &&
+        row.machine === currentProduction.machine &&
+        row.operator === currentProduction.operator &&
+        row.startedAt === currentProduction.startedAt
+    );
+  }, [history, currentProduction]);
+
+  const currentCycleQty = useMemo(
+    () => currentCycleEntries.reduce((sum, row) => sum + Number(row.qty || 0), 0),
+    [currentCycleEntries]
+  );
+
+  const machineDashboard = useMemo(() => {
+    const grouped = {};
+    for (const row of history) {
+      if (!grouped[row.machine]) {
+        grouped[row.machine] = {
+          machine: row.machine,
+          scans: 0,
+          qty: 0,
+          operators: new Set(),
+          articles: new Set(),
+        };
+      }
+      grouped[row.machine].scans += 1;
+      grouped[row.machine].qty += Number(row.qty || 0);
+      grouped[row.machine].operators.add(row.operator);
+      grouped[row.machine].articles.add(row.articleCode);
+    }
+
+    return Object.values(grouped)
+      .map((item) => ({
+        machine: item.machine,
+        scans: item.scans,
+        qty: item.qty,
+        operatorsCount: item.operators.size,
+        articlesCount: item.articles.size,
+      }))
+      .sort((a, b) => b.qty - a.qty);
+  }, [history]);
+
+  const exportHistoryToCSV = () => {
+    if (history.length === 0) {
+      setMessage("Aucun historique à exporter.");
+      return;
+    }
+
+    const headers = [
+      "Date",
+      "Article",
+      "Designation",
+      "Scan",
+      "Quantite",
+      "Machine",
+      "Operateur",
+      "DebutProduction",
+    ];
+
+    const escapeCSV = (value) => {
+      const text = String(value ?? "");
+      return `"${text.replace(/"/g, '""')}"`;
+    };
+
+    const rows = history.map((row) => [
+      row.date,
+      row.articleCode,
+      row.articleName,
+      row.bagCode,
+      row.qty,
+      row.machine,
+      row.operator,
+      row.startedAt,
+    ]);
+
+    const csvContent = [headers, ...rows]
+      .map((row) => row.map(escapeCSV).join(","))
+      .join(String.fromCharCode(10));
+
+    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    const dateStamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
+    link.href = url;
+    link.download = `historique-production-${dateStamp}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+    setMessage("Export historique lancé.");
+  };
+
+  const startProduction = () => {
+    const code = articleScan.trim().toUpperCase();
+    if (step < 3) {
+      setMessage("Complète d'abord les étapes opérateur et machine.");
+      return;
+    }
+    if (!code) {
+      setMessage("Scanne d'abord un article.");
+      return;
+    }
+    const found = articleMap[code];
+    if (!found) {
+      setMessage("Article introuvable. Ajoute-le dans la liste des articles.");
+      return;
+    }
+
+    const production = {
+      articleCode: found.code,
+      articleName: found.name,
+      machine: machine.trim() || "MC01",
+      operator: operator.trim() || "Non défini",
+      startedAt: nowString(),
+    };
+
+    setCurrentProduction(production);
+    setProgressScan("");
+        setStep(4);
+    setMessage(`Production démarrée : ${found.code} - ${found.name}`);
+  };
+
+  const declareBag = () => {
+    if (!currentProduction) {
+      setMessage("Aucune production en cours. Scanne un article pour commencer.");
+      return;
+    }
+    if (step !== 4) {
+      setMessage("Passe d'abord à l'étape stock produit.");
+      return;
+    }
+
+    const scannedCode = progressScan.trim().toUpperCase();
+    const qty = Number(qtyPerBag);
+
+    if (!scannedCode) {
+      setMessage("Scanne le même code-barres article pour déclarer 100 unités.");
+      return;
+    }
+    if (scannedCode !== currentProduction.articleCode) {
+      setMessage("Le code scanné doit être le même que l'article en production.");
+      return;
+    }
+    if (!qty || qty <= 0) {
+      setMessage("La quantité par scan doit être valide.");
+      return;
+    }
+
+    const nextScanCount = currentCycleEntries.length + 1;
+    const entry = {
+      id: crypto.randomUUID(),
+      bagCode: `SCAN-${String(nextScanCount).padStart(4, "0")}`,
+      qty,
+      date: nowString(),
+      articleCode: currentProduction.articleCode,
+      articleName: currentProduction.articleName,
+      machine: currentProduction.machine,
+      operator: currentProduction.operator,
+      startedAt: currentProduction.startedAt,
+    };
+
+    setHistory((prev) => [entry, ...prev]);
+    setStock((prev) => ({
+      ...prev,
+      [currentProduction.articleCode]: (prev[currentProduction.articleCode] || 0) + qty,
+    }));
+        setProgressScan("");
+    setMessage(`Scan ${nextScanCount} enregistré sur ${currentProduction.articleCode} : +${qty} unités au stock.`);
+  };
+
+  const stopProduction = () => {
+    if (!currentProduction) {
+      setMessage("Aucune production à arrêter.");
+      return;
+    }
+    setCurrentProduction(null);
+    setArticleScan("");
+    setProgressScan("");
+        setStep(1);
+    setMessage("Production terminée.");
+  };
+
+  const addArticle = () => {
+    const code = newArticleCode.trim().toUpperCase();
+    const name = newArticleName.trim();
+
+    if (!code || !name) {
+      setMessage("Ajoute un code et un nom d'article.");
+      return;
+    }
+    if (articleMap[code]) {
+      setMessage("Ce code article existe déjà.");
+      return;
+    }
+
+    setArticles((prev) => [...prev, { code, name }]);
+    setNewArticleCode("");
+    setNewArticleName("");
+    setMessage(`Article ${code} ajouté.`);
+  };
+
+  const removeHistoryLine = (id) => {
+    const row = history.find((x) => x.id === id);
+    if (!row) return;
+
+    setHistory((prev) => prev.filter((x) => x.id !== id));
+    setStock((prev) => ({
+      ...prev,
+      [row.articleCode]: Math.max((prev[row.articleCode] || 0) - row.qty, 0),
+    }));
+    setMessage(`Entrée ${row.bagCode} supprimée.`);
+  };
+
+  const goToNextStep = () => {
+    if (step === 1 && !operator.trim()) {
+      setMessage("Choisis d'abord l'opérateur.");
+      return;
+    }
+    if (step === 2 && !machine.trim()) {
+      setMessage("Choisis d'abord la machine.");
+      return;
+    }
+    if (step < 3) {
+      setStep((prev) => prev + 1);
+      setMessage("Étape suivante.");
+    }
+  };
+
+    const finishStepFour = () => {
+    if (!currentProduction) {
+      setMessage("Aucune production en cours.");
+      return;
+    }
+    setStep(5);
+    setMessage("Passage à la fin de production.");
+  };
+
+  const resetAll = () => {
+    setCurrentProduction(null);
+    setStock({});
+    setHistory([]);
+    setArticleScan("");
+    setProgressScan("");
+        setStep(1);
+    setMessage("Application réinitialisée.");
+  };
+
+  return (
+    <div className="min-h-screen bg-slate-50 p-4 md:p-8">
+      <div className="mx-auto max-w-7xl space-y-6">
+        <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+          <div>
+            <h1 className="text-3xl font-bold tracking-tight">Mini app scan production</h1>
+            <p className="text-sm text-slate-600">
+              Scan article = démarrage production • à chaque 100 unités, scan sac = ajout au stock
+            </p>
+          </div>
+          <Badge className="w-fit px-3 py-1 text-sm">{message}</Badge>
+        </div>
+
+        <div className="grid gap-6 lg:grid-cols-3">
+          <Card className="rounded-2xl shadow-sm lg:col-span-2">
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2">
+                <Factory className="h-5 w-5" />
+                Processus de production
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-5">
+              <div className="grid gap-3 md:grid-cols-5">
+                {[
+                  { n: 1, label: "Opérateur", icon: User },
+                  { n: 2, label: "Machine", icon: Factory },
+                  { n: 3, label: "Article à produire", icon: ScanLine },
+                  { n: 4, label: "Stock produit", icon: Package },
+                  { n: 5, label: "Fin de production", icon: CheckCircle2 },
+                ].map((item) => {
+                  const Icon = item.icon;
+                  const active = step === item.n;
+                  const done = step > item.n;
+                  return (
+                    <div
+                      key={item.n}
+                      className={`rounded-2xl border p-3 text-sm ${active ? "border-slate-900 bg-slate-100" : done ? "border-slate-300 bg-white" : "border-slate-200 bg-white"}`}
+                    >
+                      <div className="mb-2 flex items-center gap-2">
+                        <Icon className="h-4 w-4" />
+                        <span className="font-semibold">Étape {item.n}</span>
+                      </div>
+                      <div>{item.label}</div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {step === 1 && (
+                <div className="rounded-2xl border bg-white p-4">
+                  <label className="mb-1 block text-sm font-medium">Choix de l'opérateur</label>
+                  <Input value={operator} onChange={(e) => setOperator(e.target.value)} placeholder="Nom opérateur" />
+                  <Button onClick={goToNextStep} className="mt-3 rounded-2xl">Valider opérateur</Button>
+                </div>
+              )}
+
+              {step === 2 && (
+                <div className="rounded-2xl border bg-white p-4">
+                  <label className="mb-1 block text-sm font-medium">Choix de la machine</label>
+                  <Input value={machine} onChange={(e) => setMachine(e.target.value)} placeholder="MC01" />
+                  <Button onClick={goToNextStep} className="mt-3 rounded-2xl">Valider machine</Button>
+                </div>
+              )}
+
+              {step === 3 && (
+                <div className="rounded-2xl border bg-white p-4">
+                  <label className="mb-1 block text-sm font-medium">Scan article à produire</label>
+                  <Input
+                    value={articleScan}
+                    onChange={(e) => setArticleScan(e.target.value)}
+                    onKeyDown={(e) => e.key === "Enter" && startProduction()}
+                    placeholder="Ex: ART001"
+                  />
+                  <Button onClick={startProduction} className="mt-3 rounded-2xl">
+                    <ScanLine className="mr-2 h-4 w-4" /> Démarrer la production
+                  </Button>
+                </div>
+              )}
+
+              {step === 4 && currentProduction && (
+                <div className="rounded-2xl border bg-white p-4 space-y-4">
+                  <div className="mb-1 grid gap-2 text-sm md:grid-cols-2">
+                    <div><span className="font-semibold">Opérateur :</span> {currentProduction.operator}</div>
+                    <div><span className="font-semibold">Machine :</span> {currentProduction.machine}</div>
+                    <div><span className="font-semibold">Article en production :</span> {currentProduction.articleCode} - {currentProduction.articleName}</div>
+                    <div><span className="font-semibold">Début :</span> {currentProduction.startedAt}</div>
+                  </div>
+
+                  <div className="rounded-2xl border p-4 bg-slate-50 text-sm text-slate-700">
+                    Pendant cette étape, tu restes sur le même article.
+                    Chaque fois que 100 unités sont prêtes, tu rescannes simplement le même code-barres article. Chaque scan ajoute 100 unités au stock en temps réel.
+                  </div>
+
+                  <div className="grid gap-4 md:grid-cols-2">
+                    <div>
+                      <label className="mb-1 block text-sm font-medium">Scan du même article</label>
+                      <Input
+                        value={progressScan}
+                        onChange={(e) => setProgressScan(e.target.value)}
+                        onKeyDown={(e) => e.key === "Enter" && declareBag()}
+                        placeholder={currentProduction.articleCode}
+                      />
+                    </div>
+
+                    <div>
+                      <label className="mb-1 block text-sm font-medium">Quantité par scan</label>
+                      <Input value={qtyPerBag} onChange={(e) => setQtyPerBag(e.target.value)} placeholder="100" />
+                    </div>
+                  </div>
+
+                  <div className="rounded-2xl border bg-slate-50 p-4 text-sm">
+                    <div><span className="font-semibold">Scans effectués dans ce cycle :</span> {currentCycleEntries.length}</div>
+                    <div><span className="font-semibold">Quantité produite dans ce cycle :</span> {currentCycleQty} unités</div>
+                  </div>
+
+                  <div className="flex flex-wrap gap-3">
+                    <Button onClick={declareBag} className="rounded-2xl">
+                      Ajouter 1 scan de production
+                    </Button>
+                    <Button onClick={finishStepFour} variant="secondary" className="rounded-2xl">
+                      Passer à fin de production
+                    </Button>
+                  </div>
+                </div>
+              )}
+
+              {step === 5 && currentProduction && (
+                <div className="rounded-2xl border bg-white p-4">
+                  <div className="mb-3 text-sm text-slate-700">
+                    Le stock a bien été mis à jour. Tu peux maintenant terminer ce cycle de production.
+                  </div>
+                  <Button onClick={stopProduction} variant="secondary" className="rounded-2xl">
+                    <RotateCcw className="mr-2 h-4 w-4" /> Fin de production
+                  </Button>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+
+          <Card className="rounded-2xl shadow-sm">
+            <CardHeader>
+              <CardTitle>Résumé courant</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-3 text-sm">
+              <div className="rounded-xl border p-3"><span className="font-semibold">Opérateur :</span> {operator || "-"}</div>
+              <div className="rounded-xl border p-3"><span className="font-semibold">Machine :</span> {machine || "-"}</div>
+              <div className="rounded-xl border p-3"><span className="font-semibold">Article en production :</span> {currentProduction ? `${currentProduction.articleCode} - ${currentProduction.articleName}` : articleScan || "-"}</div>
+              <div className="rounded-xl border p-3"><span className="font-semibold">Étape actuelle :</span> {step}</div>
+              <div className="rounded-xl border p-3"><span className="font-semibold">Scans du cycle :</span> {currentCycleEntries.length}</div>
+              <div className="rounded-xl border p-3"><span className="font-semibold">Quantité du cycle :</span> {currentCycleQty} unités</div>
+            </CardContent>
+          </Card>
+        </div>
+
+        <div className="grid gap-6 lg:grid-cols-3">
+          <Card className="rounded-2xl shadow-sm">
+            <CardHeader>
+              <CardTitle>Articles</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              <div className="space-y-2">
+                <Input value={newArticleCode} onChange={(e) => setNewArticleCode(e.target.value)} placeholder="Code article" />
+                <Input value={newArticleName} onChange={(e) => setNewArticleName(e.target.value)} placeholder="Nom article" />
+                <Button onClick={addArticle} className="w-full rounded-2xl">
+                  <PlusCircle className="mr-2 h-4 w-4" /> Ajouter article
+                </Button>
+              </div>
+              <div className="space-y-2 rounded-2xl border p-3 text-sm">
+                {articles.map((article) => (
+                  <div key={article.code} className="flex items-center justify-between gap-2">
+                    <span className="font-medium">{article.code}</span>
+                    <span className="text-right text-slate-600">{article.name}</span>
+                  </div>
+                ))}
+              </div>
+            </CardContent>
+          </Card>
+
+          <Card className="rounded-2xl shadow-sm">
+            <CardHeader>
+              <CardTitle>Stock actuel</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-3 text-sm">
+              {articles.map((article) => (
+                <div key={article.code} className="flex items-center justify-between rounded-xl border p-3">
+                  <div>
+                    <div className="font-semibold">{article.code}</div>
+                    <div className="text-slate-500">{article.name}</div>
+                  </div>
+                  <Badge variant="secondary">{stock[article.code] || 0} unités</Badge>
+                </div>
+              ))}
+            </CardContent>
+          </Card>
+
+          <Card className="rounded-2xl shadow-sm">
+            <CardHeader>
+              <CardTitle>Actions</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              <Button onClick={exportHistoryToCSV} className="w-full rounded-2xl">
+                <Download className="mr-2 h-4 w-4" /> Export Excel de l'historique
+              </Button>
+              <Button variant="destructive" onClick={resetAll} className="w-full rounded-2xl">
+                Tout réinitialiser
+              </Button>
+              <p className="text-sm text-slate-600">
+                L'export est en format CSV, ouvrable directement dans Excel. Pour la vraie usine, on pourra ensuite brancher une base de données,
+                des utilisateurs, des machines et l'impression d'étiquettes.
+              </p>
+            </CardContent>
+          </Card>
+        </div>
+
+        <Card className="rounded-2xl shadow-sm">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <BarChart3 className="h-5 w-5" /> Dashboard production par machine
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Machine</TableHead>
+                  <TableHead>Scans</TableHead>
+                  <TableHead>Quantité totale</TableHead>
+                  <TableHead>Articles différents</TableHead>
+                  <TableHead>Opérateurs différents</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {machineDashboard.length === 0 ? (
+                  <TableRow>
+                    <TableCell colSpan={5} className="text-center text-slate-500">
+                      Aucune donnée de production par machine.
+                    </TableCell>
+                  </TableRow>
+                ) : (
+                  machineDashboard.map((row) => (
+                    <TableRow key={row.machine}>
+                      <TableCell>{row.machine}</TableCell>
+                      <TableCell>{row.scans}</TableCell>
+                      <TableCell>{row.qty}</TableCell>
+                      <TableCell>{row.articlesCount}</TableCell>
+                      <TableCell>{row.operatorsCount}</TableCell>
+                    </TableRow>
+                  ))
+                )}
+              </TableBody>
+            </Table>
+          </CardContent>
+        </Card>
+
+        <Card className="rounded-2xl shadow-sm">
+          <CardHeader>
+            <CardTitle>Historique des sacs scannés</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Date</TableHead>
+                  <TableHead>Article</TableHead>
+                  <TableHead>Désignation</TableHead>
+                  <TableHead>Scan</TableHead>
+                  <TableHead>Quantité</TableHead>
+                  <TableHead>Machine</TableHead>
+                  <TableHead>Opérateur</TableHead>
+                  <TableHead className="text-right">Action</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {history.length === 0 ? (
+                  <TableRow>
+                    <TableCell colSpan={8} className="text-center text-slate-500">
+                      Aucun sac enregistré.
+                    </TableCell>
+                  </TableRow>
+                ) : (
+                  history.map((row) => (
+                    <TableRow key={row.id}>
+                      <TableCell>{row.date}</TableCell>
+                      <TableCell>{row.articleCode}</TableCell>
+                      <TableCell>{row.articleName}</TableCell>
+                      <TableCell>{row.bagCode}</TableCell>
+                      <TableCell>{row.qty}</TableCell>
+                      <TableCell>{row.machine}</TableCell>
+                      <TableCell>{row.operator}</TableCell>
+                      <TableCell className="text-right">
+                        <Button variant="ghost" size="icon" onClick={() => removeHistoryLine(row.id)}>
+                          <Trash2 className="h-4 w-4" />
+                        </Button>
+                      </TableCell>
+                    </TableRow>
+                  ))
+                )}
+              </TableBody>
+            </Table>
+          </CardContent>
+        </Card>
+      </div>
+    </div>
+  );
+}
